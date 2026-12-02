@@ -1,10 +1,13 @@
 # Security
 
-Bots is local code. It runs inside OpenCode Rune with the privileges of the user who launched the app. On Windows it
-writes files through PowerShell (`agentfile.luau`):
+Bots is local code. It runs inside OpenCode Rune with the privileges of the user who launched the app. It writes
+files through PowerShell on Windows and `sh` on Linux (`agentfile.luau`):
 
 - Agent definitions: `~/.config/opencode/agents/<agent>.md`
 - Memory: `~/.config/opencode/bots/<agent>/` (`MEMORY.md`, `topics/*.md`, `archive.md`)
+
+On Linux the root is `${XDG_CONFIG_HOME:-$HOME/.config}/opencode`. POSIX writes use a temporary file and an atomic
+replace, refuse symlinked memory files or folders, and create files with mode 600.
 
 Review the source before you install it. Do not install it into the application directory, and do not enable it both
 from the profile and from `--plugin-dir`.

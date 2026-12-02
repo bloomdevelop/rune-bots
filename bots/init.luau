@@ -10,11 +10,13 @@ local View = require("@self/view")
 local Avatar = require("@self/avatar")
 local AgentFile = require("@self/agentfile")
 local Workspace = require("@self/workspace")
+local Platform = require("@self/platform")
 local Team = require("@self/team")
 
 local PANEL = "bots"
 
 return plugin.defineWindow(function(ctx)
+	Platform.init(App.Platform)
 	local i18n = ctx:GetService("I18n")
 	local server = ctx:GetService("Server")
 	local layout = ctx:GetService("Layout")
@@ -231,7 +233,7 @@ return plugin.defineWindow(function(ctx)
 		changed:Fire()
 	end
 
-	-- The parent folder from Settings, or %USERPROFILE%\OpenCode Bots the first time a bot needs one.
+	-- The parent folder from Settings, or ~/OpenCode Bots (%USERPROFILE%\OpenCode Bots on Windows) the first time a bot needs one.
 	local function botsRoot(): (string?, string?)
 		local saved = getPrefs().botsRoot
 		local root = if type(saved) == "string" then Workspace.trim(saved) else ""
@@ -1084,7 +1086,7 @@ return plugin.defineWindow(function(ctx)
 		i18n = i18n,
 		process = process,
 		memoryPath = function(bot: Model.Bot): string
-			return AgentFile.memoryDir(process, bot.agentId) .. "\\MEMORY.md"
+			return AgentFile.memoryFile(process, bot.agentId)
 		end,
 		setMain = setMain,
 		isMain = Team.isMain,

@@ -6,7 +6,7 @@
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![OpenCode Rune](https://img.shields.io/badge/OpenCode%20Rune-1.13%2B-6f42c1)](https://github.com/anomalyco/opencode-rune)
-[![Platform](https://img.shields.io/badge/platform-Windows-2ea44f)](#compatibility)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-2ea44f)](#compatibility)
 
 [Feature tour](#feature-tour) · [Install](#installation) · [Using the bots](#using-the-bots) · [How memory works](#how-memory-works) · [Privacy](#privacy) · [Development](#development) · [Español](README.es.md)
 
@@ -84,7 +84,7 @@ metal, flat and fuzzy materials, and the animation pauses when the window loses 
 
 **Requirements**
 
-- **Windows.** The plugin writes its files through PowerShell.
+- **Windows or Linux.** Windows writes files through PowerShell; Linux writes through `sh`.
 - **OpenCode Rune 1.13 or newer.**
 - **Settings › Preferences › Interface layout › Side tabs.** Without Side tabs the Bots section is not drawn.
 - For routines: OpenCode's experimental **Automations** enabled (`"automations": true`). Without it, creating or
@@ -94,54 +94,61 @@ metal, flat and fuzzy materials, and the animation pauses when the window loses 
 
 1. Copy the `bots` folder into your Rune plugins folder, **or** start Rune with `--plugin-dir` pointing at the folder
    that contains `bots/`. Use one of the two methods, never both.
-   - Official Rune: `%APPDATA%\rune-opencode\plugins\bots`.
+   - Official Rune on Windows: `%APPDATA%\rune-opencode\plugins\bots`.
+   - Official Rune on Linux: `${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins/bots`.
    - Fork / dev: the folder you passed to `--plugin-dir`.
 2. Restart Rune.
 3. Open **Settings › Bots** to add your first bot, or adopt one of your existing agents.
 4. Pick a **main bot**: only it can read and change the others through the `bots_*` tools.
 
+Until this fork publishes its first release, clone it and point `--plugin-dir` at the repository root.
+
 Do not copy the plugin into the app's installation directory; the updater will replace it.
 
 ## Install with an agent
 
-Copy this prompt into OpenCode (or any agent with shell access) on the Windows machine. GitHub adds a copy button to
-the block.
+Copy this prompt into OpenCode (or any agent with shell access) on the machine that runs Rune. GitHub adds a copy
+button to the block.
 
 ```text
-Install the Bots plugin for OpenCode Rune on this Windows machine.
+Install the Bots plugin for OpenCode Rune on this machine.
 
-Source: https://github.com/anak1n-twelf/rune-bots (latest release)
-Target: %APPDATA%\rune-opencode\plugins\bots
+Source: https://github.com/bloomdevelop/rune-bots (latest release)
+Target (Windows): %APPDATA%\rune-opencode\plugins\bots
+Target (Linux): ${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins/bots
 
 1. Read the latest release with the GitHub API. Pick the asset named bots-*.zip and download it to a temp folder.
 2. Check that the zip contains bots/plugin.toml and bots/init.luau, and read the version from plugin.toml.
-3. If the target exists and is a junction or reparse point, stop and tell me: that is a development checkout and I
-   should update it with git pull instead. Do not replace it.
-4. If the target exists as a normal folder, copy it to %APPDATA%\rune-opencode\plugin-backups\bots-<timestamp> first.
+3. If the target exists and is a junction or reparse point (Windows) or a symlink (Linux), stop and tell me: that is
+   a development checkout and I should update it with git pull instead. Do not replace it.
+4. If the target exists as a normal folder, copy it to %APPDATA%\rune-opencode\plugin-backups\bots-<timestamp>
+   (Windows) or ${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugin-backups/bots-<timestamp> (Linux) first.
 5. Replace the target with the bots/ folder from the zip.
-6. Do not touch %USERPROFILE%\.config\opencode. Bot memory and agent files live there. Do not start, restart or
-   reconfigure Rune.
+6. Do not touch %USERPROFILE%\.config\opencode (Windows) or ~/.config/opencode (Linux). Bot memory and agent files
+   live there. Do not start, restart or reconfigure Rune.
 7. Report the installed version and tell me to reload: Settings > Extensions > Plugins > Bots > Reload (or restart
    Rune).
 
 If anything fails, stop and show me the error. Do not delete anything outside the target and the backup folder.
 ```
 
-The agent needs PowerShell and network access; no admin rights. It does not touch your bots, chats or memory.
+The agent needs a shell and network access; no admin rights. It does not touch your bots, chats or memory.
 
 ## Updating
 
 Rune updates **the app**, not its plugins. A plugin is a folder the host reads at startup, so a new Bots release means
 replacing that folder; nothing polls GitHub for you.
 
-1. Check the latest [release](https://github.com/anak1n-twelf/rune-bots/releases).
+1. Check the latest [release](https://github.com/bloomdevelop/rune-bots/releases).
 2. Replace the `bots` folder with the `bots` folder from the new `bots-<version>.zip`.
 3. Reload: **Settings › Extensions › Plugins › Bots › Reload**, or restart Rune.
 
-Bot memory and agent files live under `%USERPROFILE%\.config\opencode`, outside the plugin folder, so they survive an
-update. Keeping a copy of the old folder is still a good idea.
+Bot memory and agent files live under `%USERPROFILE%\.config\opencode` on Windows or
+`${XDG_CONFIG_HOME:-$HOME/.config}/opencode` on Linux, outside the plugin folder, so they survive an update. Keeping a
+copy of the old folder is still a good idea.
 
-Or run the updater from a checkout:
+On Linux, replace the folder from the release zip (or `git pull` a checkout) and reload; the PowerShell updater is
+Windows-only. From a Windows checkout:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File dev/update.ps1 -Check
@@ -185,8 +192,9 @@ with the latest release.
 ## Compatibility
 
 - **OpenCode Rune 1.13+**, contract `1.13`. Newer host APIs are used behind `ctx.contract` with a 1.13 fallback.
-- **Windows only.** Agent and memory files are written through PowerShell as the user who launched Rune. See
-  [SECURITY.md](https://github.com/anak1n-twelf/rune-bots/blob/main/SECURITY.md). `plugin.toml` declares the platform.
+- **Windows and Linux.** Agent and memory files are written through PowerShell on Windows and `sh` on Linux, as the
+  user who launched Rune. POSIX writes use `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` and refuse symlinked paths.
+  See [SECURITY.md](../SECURITY.md). `plugin.toml` declares both.
 - On hosts without the newer APIs, clicking a bot may open its settings instead of its chat, and the bot-to-bot tools
   may be absent.
 - Routines depend on OpenCode's experimental Automations API.
@@ -201,10 +209,12 @@ send that prompt on a schedule. The secret-line check is a best-effort pattern. 
 
 | Path | What it is |
 | --- | --- |
-| `plugin.toml` | Manifest: id `bots`, contract `1.13`, Windows, stores `bots` and `prefs` |
+| `plugin.toml` | Manifest: id `bots`, contract `1.13`, Windows + Linux, stores `bots` and `prefs` |
 | `init.luau` | Window half: store, adoption, chat, routines, memory review, `bots_*` tools |
 | `model.luau` | Pure model: bot record, prompts, memory files, secrets, avatars |
-| `agentfile.luau` | PowerShell writer for the agent file and the memory folder |
+| `agentfile.luau` | Cross-platform writer (PowerShell/sh) for the agent file and the memory folder |
+| `platform.luau` | Host seam: platform name, separator and path join |
+| `workspace.luau` | The bot project folder: ensure, compare and join paths |
 | `panel.luau` | Settings panel: behavior, memory, team, routines |
 | `view.luau` | Sidebar section and the Settings › Bots page |
 | `team.luau` | Bot-to-bot tools and the activity log |
@@ -214,7 +224,8 @@ send that prompt on a schedule. The secret-line check is a best-effort pattern. 
 | `docs/images/` | The illustrations in this README |
 
 The plugin has no build step. Edit the Luau, restart Rune (or reload the plugin in **Settings › Extensions › Plugins**)
-and try it. For a change that touches loading, run the isolated checker from the repository root:
+and try it. The checker below is Windows-only; on Linux, launch Rune with `--plugin-dir` and an isolated
+`RUNE_DIRS_ROOT` instead. From a Windows checkout:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File dev/check.ps1 -Only bots -Root "$env:TEMP\rune-bots-check"
@@ -223,7 +234,7 @@ powershell -ExecutionPolicy Bypass -File dev/check.ps1 -Only bots -Root "$env:TE
 ## Contributing
 
 Issues and pull requests are welcome. See
-[CONTRIBUTING.md](https://github.com/anak1n-twelf/rune-bots/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## License and attribution
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0 — 2026-12-02
+
+Cross-platform fork: the plugin now runs on Linux as well as Windows.
+
+- Added a `platform.luau` seam and POSIX (`sh`) implementations for the agent file, memory files and bot workspaces.
+- Linux uses `${XDG_CONFIG_HOME:-$HOME/.config}/opencode` for agent and memory files; the Windows paths are unchanged.
+- POSIX writes are atomic and refuse symlinked memory files or folders; memory and agent files are mode 600.
+- `plugin.toml` now declares `os = ["windows", "linux"]`.
+- Docs, locale examples and the manifest now describe both platforms.
+
 ## 0.1.0 — 2026-12-01
 
 First public release: persistent bots with one continuous chat each, animated avatars, routines, per-bot memory, sidebar tiles, a per-bot settings panel and the main bot's `bots_*` tools.

@@ -1,15 +1,17 @@
 --!strict
 -- Writes a bot's files: its agent file (~/.config/opencode/agents/<agent>.md, which OpenCode reloads on change) and
 -- its memory (~/.config/opencode/bots/<agent>/MEMORY.md, topics/*.md and archive.md). The BotRecord is the source
--- of truth; the files are regenerated from it. The write goes through the Process service (PowerShell, content as
--- base64 over stdin; only the bot id travels in the environment):
--- Rune's Server requests carry JSON only, so the server's file API cannot take raw bytes. Windows is the MVP target.
+-- of truth; the files are regenerated from it. The write goes through the Process service (PowerShell on Windows,
+-- sh on Linux; content as base64 over stdin; only the bot id travels in the environment):
+-- Rune's Server requests carry JSON only, so the server's file API cannot take raw bytes.
 
 local Model = require("./model")
+local Platform = require("./platform")
 
 local F = {}
 
 local home: string? = nil
+local configDir: string? = nil
 
 -- An agent id safe to use as one path segment below: 1-64 chars of letters, digits, "_", "-" and ".", starting with a
 -- letter or digit (so never "." or "..") and with no separators. Adopted agents may use capitals or dots; adopted or
@@ -21,8 +23,8 @@ local function validAgentId(id: string): boolean
 	return string.match(id, "^[%w][%w_%.%-]*$") ~= nil
 end
 
--- Every destination is resolved and checked against its base: anything outside it throws instead of being written or
--- deleted. The id and the contents still travel by environment/stdin, never interpolated into the script.
+-- Windows: every destination is resolved and checked against its base. The id and the contents still travel by
+-- environment/stdin, never interpolated into the script.
 local CHECK = "function Check($base, $p) { $root = [IO.Path]::GetFullPath($base) + [IO.Path]::DirectorySeparatorChar; "
 	.. "$full = [IO.Path]::GetFullPath($p); "
 	.. "if ($full.Length -le $root.Length -or -not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { "
@@ -76,59 +78,219 @@ local REMOVE = "$ErrorActionPreference = 'Stop'; "
 	.. "if (-not (Get-ChildItem -LiteralPath $topics -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $topics -Force -ErrorAction SilentlyContinue } }; "
 	.. "if (-not (Get-ChildItem -LiteralPath $m -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath $m -Force -ErrorAction SilentlyContinue }"
 
-local function run(process: any, script: string, env: { [string]: string }): (string?, string)
-	local out = process:RunAsync({
-		program = "powershell",
-		args = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script },
-		env = env,
-		timeout = 20,
-	})
+-- Linux: same layout under ${XDG_CONFIG_HOME:-$HOME/.config}/opencode. The shell refuses symlinked files and
+-- folders, writes through a temporary file, and only replaces the destination after base64 decoding succeeded.
+local WRITE_POSIX = [=[
+set -eu
+umask 077
+BOT_ID="$1"
+c="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+a="$c/agents"
+b="$c/bots"
+m="$b/$BOT_ID"
+t="$m/topics"
+mem="$m/MEMORY.md"
+arc="$m/archive.md"
+for d in "$m" "$t"; do
+  if [ -L "$d" ]; then echo "symlink: $d" >&2; exit 1; fi
+done
+mkdir -p -- "$a" "$t"
+for f in "$mem" "$arc"; do
+  if [ -L "$f" ]; then echo "symlink: $f" >&2; exit 1; fi
+done
+pack=$(mktemp "$m/.pack.XXXXXX")
+trap 'rm -f -- "$pack"' EXIT
+cat > "$pack"
+mem_b64=
+arc_b64=
+while IFS="$(printf '\t')" read -r kind one two || [ -n "$kind" ]; do
+  case "$kind" in
+    MEM) mem_b64="$one" ;;
+    ARCHIVE) arc_b64="$one" ;;
+  esac
+done < "$pack"
+if [ -z "$mem_b64" ] || [ -z "$arc_b64" ]; then
+  echo "missing memory payload" >&2
+  exit 1
+fi
+for f in "$t"/*.md; do
+  if [ -L "$f" ]; then echo "symlink: $f" >&2; exit 1; fi
+  [ -e "$f" ] || continue
+  rm -f -- "$f"
+done
+write_b64() {
+  tmp=$(mktemp "$(dirname "$1")/.tmp.XXXXXX")
+  printf '%s' "$2" | base64 -d > "$tmp"
+  chmod 600 "$tmp"
+  mv -f -- "$tmp" "$1"
+}
+write_b64 "$mem" "$mem_b64"
+write_b64 "$arc" "$arc_b64"
+while IFS="$(printf '\t')" read -r kind one two || [ -n "$kind" ]; do
+  if [ "$kind" = "TOPIC" ]; then
+    case "$one" in
+      *[!A-Za-z0-9.-]*|.*|*..*) echo "bad topic: $one" >&2; exit 1 ;;
+    esac
+    tmp=$(mktemp "$t/.tmp.XXXXXX")
+    printf '%s' "$two" | base64 -d > "$tmp"
+    chmod 600 "$tmp"
+    mv -f -- "$tmp" "$t/$one"
+  fi
+done < "$pack"
+]=]
+
+local WRITE_AGENT_POSIX = [=[
+set -eu
+umask 077
+BOT_ID="$1"
+c="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+a="$c/agents"
+mkdir -p -- "$a"
+f="$a/$BOT_ID.md"
+if [ -L "$f" ]; then echo "symlink: $f" >&2; exit 1; fi
+tmp=$(mktemp "$a/.tmp.XXXXXX")
+trap 'rm -f -- "$tmp"' EXIT
+base64 -d > "$tmp"
+chmod 600 "$tmp"
+mv -f -- "$tmp" "$f"
+]=]
+
+local REMOVE_POSIX = [=[
+set -eu
+umask 077
+BOT_ID="$1"
+c="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+a="$c/agents"
+b="$c/bots"
+agent="$a/$BOT_ID.md"
+m="$b/$BOT_ID"
+t="$m/topics"
+if [ -L "$agent" ]; then echo "symlink: $agent" >&2; exit 1; fi
+rm -f -- "$agent"
+for d in "$m" "$t"; do
+  if [ -L "$d" ]; then echo "symlink: $d" >&2; exit 1; fi
+done
+for f in "$m/MEMORY.md" "$m/archive.md"; do
+  if [ -L "$f" ]; then echo "symlink: $f" >&2; exit 1; fi
+  rm -f -- "$f"
+done
+if [ -d "$t" ]; then
+  for f in "$t"/*.md; do
+    if [ -L "$f" ]; then echo "symlink: $f" >&2; exit 1; fi
+    [ -e "$f" ] || continue
+    rm -f -- "$f"
+  done
+  rmdir -- "$t" 2>/dev/null || true
+fi
+rmdir -- "$m" 2>/dev/null || true
+]=]
+
+local function reason(out: any): string?
 	if out.ok then
-		return nil, out.stdout
+		return nil
 	end
-	local reason = out.error
-	if reason == nil or reason == "" then
-		reason = string.sub(out.stderr, 1, 200)
+	local text = out.error
+	if text == nil or text == "" then
+		text = string.sub(out.stderr, 1, 200)
 	end
-	return reason, ""
+	return text
 end
 
-local function runStdin(process: any, script: string, env: { [string]: string }, input: string): (string?, string)
-	local out = process:RunAsync({
-		program = "powershell",
-		args = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script },
-		env = env,
-		stdin = input,
-		timeout = 30,
-	})
-	if out.ok then
-		return nil, out.stdout
+local function shellArgs(script: string, arg: string?): { string }
+	local args: { string } = { "-c", script, "sh" }
+	if arg ~= nil then
+		table.insert(args, arg)
 	end
-	local reason = out.error
-	if reason == nil or reason == "" then
-		reason = string.sub(out.stderr, 1, 200)
-	end
-	return reason, ""
+	return args
 end
 
--- The user's home folder, once.
+local function run(process: any, script: string, env: { [string]: string }, arg: string?): (string?, string)
+	local out = if Platform.isWindows()
+		then process:RunAsync({
+			program = "powershell",
+			args = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script },
+			env = env,
+			timeout = 20,
+		})
+		else process:RunAsync({
+			program = "sh",
+			args = shellArgs(script, arg),
+			timeout = 20,
+		})
+	local err = reason(out)
+	if err == nil then
+		return nil, out.stdout
+	end
+	return err, ""
+end
+
+local function runStdin(process: any, script: string, env: { [string]: string }, input: string, arg: string?): (string?, string)
+	local out = if Platform.isWindows()
+		then process:RunAsync({
+			program = "powershell",
+			args = { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script },
+			env = env,
+			stdin = input,
+			timeout = 30,
+		})
+		else process:RunAsync({
+			program = "sh",
+			args = shellArgs(script, arg),
+			stdin = input,
+			timeout = 30,
+		})
+	local err = reason(out)
+	if err == nil then
+		return nil, out.stdout
+	end
+	return err, ""
+end
+
+-- The user's home folder and OpenCode config folder, once.
 function F.home(process: any): string
 	if home == nil then
-		local err, text = run(process, "[Console]::Out.Write($env:USERPROFILE)", {})
-		home = if err == nil then Model.trim(text) else ""
+		if Platform.isWindows() then
+			local err, text = run(process, "[Console]::Out.Write($env:USERPROFILE)", {})
+			local value = if err == nil then Model.trim(text) else ""
+			home = value
+			configDir = if value ~= "" then value .. "\\.config\\opencode" else ""
+		else
+			local err, text = run(process, 'printf %s "$HOME"', {})
+			local value = if err == nil then Model.trim(text) else ""
+			home = value
+			local cfgErr, cfg = run(process, 'printf %s "${XDG_CONFIG_HOME:-$HOME/.config}/opencode"', {})
+			local cfgValue = if cfgErr == nil then Model.trim(cfg) else ""
+			if cfgValue == "" and value ~= "" then
+				cfgValue = value .. "/.config/opencode"
+			end
+			configDir = cfgValue
+		end
 	end
 	return home :: string
+end
+
+function F.configDir(process: any): string
+	F.home(process)
+	return configDir or ""
 end
 
 -- Never yields: render code calls it. F.home must have run once (init does it in a task).
 function F.memoryDir(_process: any, agentId: string): string
 	-- An invalid id never maps to the shared bots folder: that path is granted to the agent in its prompt rules.
 	local segment = if validAgentId(agentId) then agentId else "_invalid"
-	local base = home or ""
+	local base = configDir or ""
 	if base == "" then
-		return "~/.config/opencode/bots/" .. segment
+		local root = home or ""
+		if root == "" then
+			root = if Platform.isWindows() then "%USERPROFILE%" else "~"
+		end
+		base = Platform.join(Platform.join(root, ".config"), "opencode")
 	end
-	return base .. "\\.config\\opencode\\bots\\" .. segment
+	return Platform.join(Platform.join(base, "bots"), segment)
+end
+
+function F.memoryFile(process: any, agentId: string): string
+	return Platform.join(F.memoryDir(process, agentId), "MEMORY.md")
 end
 
 -- Writes MEMORY.md for every bot, and the agent file for bots the plugin owns.
@@ -138,7 +300,8 @@ function F.write(process: any, bot: Model.Bot, main: boolean?): string?
 	end
 	F.home(process)
 	local env: { [string]: string } = { BOT_ID = bot.agentId }
-	local err = runStdin(process, WRITE, env, Model.writePack(bot))
+	-- The trailing newline lets the POSIX reader see the last line; the Windows parser ignores the empty one.
+	local err = runStdin(process, if Platform.isWindows() then WRITE else WRITE_POSIX, env, Model.writePack(bot) .. "\n", bot.agentId)
 	if err ~= nil then
 		return err
 	end
@@ -147,7 +310,7 @@ function F.write(process: any, bot: Model.Bot, main: boolean?): string?
 		if #text > 512000 then
 			return "agent prompt is too large"
 		end
-		local agentErr = runStdin(process, WRITE_AGENT, { BOT_ID = bot.agentId }, Model.base64(text))
+		local agentErr = runStdin(process, if Platform.isWindows() then WRITE_AGENT else WRITE_AGENT_POSIX, { BOT_ID = bot.agentId }, Model.base64(text), bot.agentId)
 		return agentErr
 	end
 	return nil
@@ -157,7 +320,8 @@ function F.remove(process: any, agentId: string): string?
 	if not validAgentId(agentId) then
 		return "invalid agent id"
 	end
-	local err = run(process, REMOVE, { BOT_ID = agentId })
+	F.home(process)
+	local err = run(process, if Platform.isWindows() then REMOVE else REMOVE_POSIX, { BOT_ID = agentId }, agentId)
 	return err
 end
 
