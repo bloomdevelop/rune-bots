@@ -16,7 +16,7 @@ local Team = require("@self/team")
 local PANEL = "bots"
 
 return plugin.defineWindow(function(ctx)
-	Platform.init(App.Platform)
+	Platform.init(ctx:GetService("App").Platform)
 	local i18n = ctx:GetService("I18n")
 	local server = ctx:GetService("Server")
 	local layout = ctx:GetService("Layout")

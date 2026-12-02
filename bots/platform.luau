@@ -1,6 +1,6 @@
 --!strict
 -- Host differences: Windows uses PowerShell and backslash paths; Linux uses sh and slash paths.
--- init.luau calls P.init(App.Platform) once; the other modules never read the host global themselves.
+-- init.luau calls P.init(ctx:GetService("App").Platform) once; the other modules never read the host service.
 
 local P = {}
 
